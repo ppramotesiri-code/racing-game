@@ -688,12 +688,12 @@ async function netJoin(){
   let tries=0;const hi=()=>{if(NET.on||!NET.clients)return;if(tries++>=6){netMsg('ไม่เจอห้อง '+code+' ลองดูรหัสอีกที หรือให้เพื่อนสร้างห้องใหม่');return}pub({t:'hello',opts:{...opts}});setTimeout(hi,1000)};hi();
 }
 function netLeave(){if(NET.clients){pub({t:'bye'});const cs=NET.clients;setTimeout(()=>cs.forEach(c=>c.end(true)),200)}for(const id in NET.others)dropOther(id);Object.assign(NET,{on:false,host:false,clients:null,code:'',topic:''});$('ncode').textContent='----';netRoster()}
-let lastOpts='';
+let lastOpts='';setInterval(()=>netTick(performance.now()),100);
 function netTick(now){
   if(!NET.on)return;
   if(now-NET.lastSend>100){NET.lastSend=now;pub({t:'st',x:+me.x.toFixed(2),z:+me.z.toFixed(2),h:+me.h.toFixed(3),v:+me.v.toFixed(1)})}
   const os=JSON.stringify(opts);if(os!==lastOpts){lastOpts=os;if(!NET.host)pub({t:'hello',opts:{...opts}});else pub({t:'roster',list:[packMe(),...Object.values(NET.others).map(p=>({id:p.id,opts:p.opts}))]})}
-  for(const id in NET.others)if(now-NET.others[id].seen>8000)dropOther(id);
+  for(const id in NET.others)if(now-NET.others[id].seen>20000)dropOther(id);
 }
 
 let state='menu',t0=0,keys={l:0,r:0},bump=0,place=1,finishOrder=[];
@@ -784,7 +784,7 @@ function loop(now){
     if(spin>0&&Math.random()<.8)emit(me.x+rnd(-1,1),.4,me.z+rnd(-2,2),'tire',0,.5,0);
     engineSound(me.v,true,skid||spin>0);
   }else if(state!='count')engineOff();else engineSound(0,false,false);
-  updParts(dt);netTick(now);
+  updParts(dt);
   for(const p of Object.values(NET.others)){p.x+=(p.tx-p.x)*Math.min(1,dt*10);p.tz-=p.v*dt*(state=='race'||state=='done'?1:0);p.z+=(p.tz-p.z)*Math.min(1,dt*10);p.m.position.set(p.x,0,p.z);p.m.rotation.y=p.h;p.m.visible=state!='garage';
     for(const w of p.m.userData.wheels){w.rotation.order='YXZ';w.rotation.x-=p.v*dt/.5}if(p.dot)p.dot.style.left=Math.min(100,-p.z/LEN*100)+'%'}
   for(const o of all()){o.m.position.set(o.x,0,o.z);if(o.tx!==undefined)o.m.rotation.y=(o.x-o.tx)*.03}
