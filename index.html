@@ -464,7 +464,7 @@ function slashTex(col){return canvasTex(256,256,(g,w,h)=>{g.translate(w/2,h/2);g
 const sideG=new THREE.RingGeometry(.34,.5,40);
 const slashRed=new THREE.MeshStandardMaterial({map:slashTex('#e01010'),transparent:true,roughness:.5,side:THREE.DoubleSide});
 const slashWhite=new THREE.MeshStandardMaterial({map:slashTex('#f2f2f2'),transparent:true,roughness:.5,side:THREE.DoubleSide});
-const DEF={slash:0,bumper:0,front:0,rear:0,paint:0xd40d12,rim:0xd0d4d8,spokes:5,wheel:1,spoiler:1,stripe:0xffffff,glow:0,engine:0};
+const DEF={v2:1,slash:0,bumper:0,front:0,rear:0,paint:0xd40d12,rim:0xd0d4d8,spokes:5,wheel:.82,spoiler:1,stripe:0xffffff,glow:0,engine:0};
 const rimMats={};const rimMat=c=>rimMats[c]||(rimMats[c]=new THREE.MeshStandardMaterial({color:c,metalness:1,roughness:.2}));
 const glowT=canvasTex(128,128,(g,w,h)=>{const gr=g.createRadialGradient(w/2,h/2,2,w/2,h/2,w/2);gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;g.fillRect(0,0,w,h)},false);
 const flameM=new THREE.MeshBasicMaterial({color:0xff8a1a,transparent:true,opacity:.9,blending:THREE.AdditiveBlending,depthWrite:false});
@@ -527,7 +527,7 @@ function makeCar(color,hero,o=DEF){
     }
   }
   g.userData.wheels=[];
-  const ws=hero?o.wheel:1, slashM=hero?slashRed:slashWhite, rimM=hero?rimMat(o.rim):chrome, nsp=hero?o.spokes:5;
+  const ws=hero?o.wheel:.85, slashM=hero?slashRed:slashWhite, rimM=hero?rimMat(o.rim):chrome, nsp=hero?o.spokes:5;
   for(const x of[-1,1])for(const z of[-1.42,1.38]){
     const w=new THREE.Group();w.position.set(x*(.98+(ws-1)*.25),.5*ws,z);w.scale.setScalar(ws);g.add(w);
     const inn=new THREE.Group();if(x<0)inn.rotation.y=Math.PI;w.add(inn);
@@ -596,6 +596,7 @@ function engineSound(v,running,skid){const C=SND.ctx;if(!C)return;const t=C.curr
 function engineOff(){if(SND.ctx){SND.eg.gain.setTargetAtTime(0,SND.ctx.currentTime,.3);SND.sg.gain.setTargetAtTime(0,SND.ctx.currentTime,.1)}}
 
 let opts={...DEF};try{Object.assign(opts,JSON.parse(localStorage.getItem('racerCar')||'{}'))}catch(e){}
+if(!opts.v2){opts.wheel=.82;opts.v2=1}
 const me={m:null,x:0,z:0,v:0,col:'#e31b23'};
 function disposeGroup(g){S.remove(g);g.traverse(c=>{if(c.material&&c.material.isMeshPhysicalMaterial)c.material.dispose()})}
 function buildMe(){if(me.m)disposeGroup(me.m);me.m=makeCar(0,true,opts);me.m.position.set(me.x,0,me.z);me.col='#'+new THREE.Color(opts.paint).getHexString();if(dots)dots[0].style.background=me.col;try{localStorage.setItem('racerCar',JSON.stringify(opts))}catch(e){}}
@@ -623,7 +624,7 @@ const TABS=[
  {k:'paint',n:'สีรถ',sw:1,o:[[0xd40d12,'แดง'],[0x1d5fd6,'น้ำเงิน'],[0x111111,'ดำ'],[0xf5f5f5,'ขาว'],[0xff7a00,'ส้ม'],[0x7d2ae8,'ม่วง'],[0x10b981,'เขียว'],[0xd4a017,'ทอง'],[0xff4fa3,'ชมพู']]},
  {k:'rim',n:'สีแม็ก',sw:1,o:[[0xd0d4d8,'เงิน'],[0xd4a017,'ทอง'],[0x1a1a1a,'ดำ'],[0xe01010,'แดง'],[0x18b4ff,'ฟ้า']]},
  {k:'spokes',n:'ลายแม็ก',o:[[5,'5 ก้าน'],[3,'3 ก้าน'],[10,'ก้านถี่']]},
- {k:'wheel',n:'ล้อ',o:[[1,'ปกติ'],[1.12,'ใหญ่'],[1.25,'ใหญ่มาก!']]},
+ {k:'wheel',n:'ล้อ',o:[[.82,'เล็ก (แบบรถจริง)'],[.92,'กลาง'],[1,'ใหญ่'],[1.12,'ใหญ่มาก!']]},
  {k:'slash',n:'ขีดที่ล้อ',o:[[0,'ไม่มีขีด'],[1,'มีขีดแดง']]},
  {k:'engine',n:'เครื่อง',o:[[0,'ธรรมดา'],[1,'เทอร์โบ'],[2,'ซูเปอร์ไนโตร 🔥']]},
  {k:'front',n:'กันชนหน้า',o:[[0,'ธรรมดา'],[1,'สปอร์ต'],[2,'ซิ่งสุดๆ']]},
