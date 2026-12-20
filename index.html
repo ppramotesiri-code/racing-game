@@ -635,9 +635,9 @@ traffic.forEach(t=>t.z0=t.z);
 const all=()=>NET.on?[...Object.values(NET.others),...traffic]:[...rivals,...traffic];
 const barEl=$('bar');dots=[me,...rivals].map(c=>{const i=document.createElement('i');i.style.background=c.col;barEl.appendChild(i);return i});
 // ---------- online multiplayer (MQTT over WebSocket, room code) ----------
-const NET={on:false,host:false,client:null,id:'p'+Math.random().toString(36).slice(2,10),others:{},code:'',lastSend:0,topic:''};
-const BROKERS=window.MQTT_URLS||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt'];
-function loadLib(){return new Promise((ok,no)=>{if(window.mqtt)return ok();const s=document.createElement('script');s.src=window.MQTT_SRC||'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';s.onload=ok;s.onerror=()=>no(new Error('load'));document.head.appendChild(s)})}
+const NET={on:false,host:false,clients:null,id:'p'+Math.random().toString(36).slice(2,10),others:{},code:'',lastSend:0,topic:''};
+const BROKERS=window.MQTT_URLS||['wss://public.cloud.shiftr.io','wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+function loadLib(){return new Promise((ok,no)=>{if(window.mqtt)return ok();if(loadLib.tried)return no(new Error('lib'));loadLib.tried=1;const s=document.createElement('script');s.src=window.MQTT_SRC||'https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js';s.onload=()=>window.mqtt?ok():no(new Error('lib-parse'));s.onerror=()=>no(new Error('lib-load'));document.head.appendChild(s)})}
 function netMsg(t){$('nmsg').textContent=t}
 function packMe(){return{id:NET.id,opts:{...opts}}}
 function addOther(id,o){if(id===NET.id)return;let p=NET.others[id];if(p){p.seen=performance.now();if(JSON.stringify(p.opts)!==JSON.stringify(o)){disposeGroup(p.m);p.m=makeCar(0,true,o);p.opts=o;p.col='#'+new THREE.Color(o.paint).getHexString();p.dot.style.background=p.col}return p}
@@ -645,7 +645,7 @@ function addOther(id,o){if(id===NET.id)return;let p=NET.others[id];if(p){p.seen=
   const i=document.createElement('i');i.style.background=p.col;i.style.outline='2px solid #fff';barEl.appendChild(i);p.dot=i;netRoster();return p}
 function dropOther(id){const p=NET.others[id];if(!p)return;disposeGroup(p.m);p.dot.remove();delete NET.others[id];netRoster()}
 function netRoster(){const n=Object.keys(NET.others).length+1;$('nroster').textContent=NET.on?`ในห้องตอนนี้ ${n} คัน 🏎️`.concat(n>1?'':' (รอเพื่อน...)'):'';$('nstart').hidden=!(NET.host&&n>1);$('nwait').hidden=NET.host||!NET.on}
-function pub(m){if(NET.client&&NET.topic)NET.client.publish(NET.topic,JSON.stringify({...m,from:NET.id}),{qos:0})}
+function pub(m){if(NET.clients&&NET.topic){const d=JSON.stringify({...m,from:NET.id});for(const c of NET.clients)if(c.connected)c.publish(NET.topic,d,{qos:0})}}
 function onMsg(m){
   if(!m||m.from===NET.id)return;
   if(m.t=='hello'){if(NET.host&&Object.keys(NET.others).length>=3&&!NET.others[m.from])return;addOther(m.from,m.opts);if(NET.host)pub({t:'roster',list:[packMe(),...Object.values(NET.others).map(p=>({id:p.id,opts:p.opts}))]})}
@@ -654,22 +654,27 @@ function onMsg(m){
   else if(m.t=='start'){if(NET.on&&!NET.host&&state!='count'&&state!='race')startRace()}
   else if(m.t=='bye'){dropOther(m.from)}
 }
+let netErr='';
+const BROKER_OPTS={'wss://public.cloud.shiftr.io':{username:'public',password:'public'}};
 async function connectBroker(){
-  await loadLib();
-  for(const url of BROKERS){
-    const c=await new Promise(res=>{const cl=mqtt.connect(url,{connectTimeout:6000,reconnectPeriod:0,clean:true,clientId:'cr_'+NET.id});
-      const t=setTimeout(()=>{cl.end(true);res(null)},7000);cl.on('connect',()=>{clearTimeout(t);res(cl)});cl.on('error',()=>{clearTimeout(t);cl.end(true);res(null)})});
-    if(c){c.on('message',(tp,buf)=>{try{onMsg(JSON.parse(buf.toString()))}catch(e){}});c.on('close',()=>{if(NET.client===c&&NET.on){netMsg('เน็ตหลุด กำลังต่อใหม่...');}});
-      c.options.reconnectPeriod=2000;return c}
-  }
-  return null;
+  try{await loadLib()}catch(e){netErr=e.message;return []}
+  const errs=[],got=[];
+  await new Promise(done=>{let left=BROKERS.length,first=0;
+    BROKERS.forEach(url=>{let fin=0;const end=ok=>{if(fin)return;fin=1;if(--left===0)done();if(ok&&!first){first=1;setTimeout(done,2500)}};
+      let cl;try{cl=mqtt.connect(url,{connectTimeout:6000,reconnectPeriod:0,clean:true,clientId:'cr_'+NET.id+'_'+Math.random().toString(36).slice(2,6),...(BROKER_OPTS[url]||{})})}catch(e){errs.push('x');return end(false)}
+      const t=setTimeout(()=>{if(!fin){errs.push(url.split('/')[2].split('.')[1]+':timeout');cl.end(true);end(false)}},7000);
+      cl.on('connect',()=>{clearTimeout(t);if(fin)return;cl.options.reconnectPeriod=3000;got.push(cl);
+        cl.on('message',(tp,buf)=>{try{onMsg(JSON.parse(buf.toString()))}catch(e){}});end(true)});
+      cl.on('error',e=>{if(fin)return;clearTimeout(t);errs.push(url.split('/')[2].split('.')[1]+':'+((e&&e.message)||'err').slice(0,20));cl.end(true);end(false)})})});
+  if(!got.length)netErr='server '+errs.join(', ');
+  return got;
 }
 async function netOpen(code){
   netMsg('กำลังต่อเน็ต...');
-  let c=null;try{c=await connectBroker()}catch(e){}
-  if(!c){netMsg('ต่อเน็ตไม่ได้ ลองเช็กว่าต่อ Wi-Fi อยู่ แล้วกดอีกครั้งนะ');return false}
-  NET.client=c;NET.code=code;NET.topic='augcar-race-2026/room/'+code;
-  await new Promise(r=>c.subscribe(NET.topic,{qos:0},r));return true;
+  const cs=await connectBroker();
+  if(!cs.length){netMsg('ต่อเน็ตไม่ได้ ลองเช็กว่าต่อเน็ตอยู่ แล้วกดอีกครั้งนะ ('+netErr+')');return false}
+  NET.clients=cs;NET.code=code;NET.topic='augcar-race-2026/room/'+code;
+  await Promise.all(cs.map(c=>new Promise(r=>c.subscribe(NET.topic,{qos:0},r))));return true;
 }
 async function netHost(){
   const code=window.PEER_CODE||String(1000+Math.floor(Math.random()*9000));
@@ -680,9 +685,9 @@ async function netJoin(){
   const code=$('ninput').value.trim();if(!/^\d{4}$/.test(code))return netMsg('ใส่รหัส 4 ตัวเลขนะ');
   if(!await netOpen(code))return;
   $('ncode').textContent=code;netMsg('กำลังเข้าห้อง '+code+'...');
-  let tries=0;const hi=()=>{if(NET.on||!NET.client)return;if(tries++>=6){netMsg('ไม่เจอห้อง '+code+' ลองดูรหัสอีกที หรือให้เพื่อนสร้างห้องใหม่');return}pub({t:'hello',opts:{...opts}});setTimeout(hi,1000)};hi();
+  let tries=0;const hi=()=>{if(NET.on||!NET.clients)return;if(tries++>=6){netMsg('ไม่เจอห้อง '+code+' ลองดูรหัสอีกที หรือให้เพื่อนสร้างห้องใหม่');return}pub({t:'hello',opts:{...opts}});setTimeout(hi,1000)};hi();
 }
-function netLeave(){if(NET.client){pub({t:'bye'});const c=NET.client;setTimeout(()=>c.end(true),200)}for(const id in NET.others)dropOther(id);Object.assign(NET,{on:false,host:false,client:null,code:'',topic:''});$('ncode').textContent='----';netRoster()}
+function netLeave(){if(NET.clients){pub({t:'bye'});const cs=NET.clients;setTimeout(()=>cs.forEach(c=>c.end(true)),200)}for(const id in NET.others)dropOther(id);Object.assign(NET,{on:false,host:false,clients:null,code:'',topic:''});$('ncode').textContent='----';netRoster()}
 let lastOpts='';
 function netTick(now){
   if(!NET.on)return;
