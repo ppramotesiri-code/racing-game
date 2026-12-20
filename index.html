@@ -448,6 +448,12 @@ const nutG=new THREE.CylinderGeometry(.016,.016,.04,6);nutG.rotateZ(Math.PI/2);
 const discG=new THREE.CylinderGeometry(.3,.3,.03,44);discG.rotateZ(Math.PI/2);
 const discT=canvasTex(256,256,(g,w,h)=>{g.fillStyle='#8a8d91';g.fillRect(0,0,w,h);g.fillStyle='#3a3c40';g.beginPath();g.arc(128,128,50,0,7);g.fill();g.fillStyle='#55585c';for(let a=0;a<36;a++)for(const r of[75,95,112]){const t=a/36*6.283+r*.01;g.beginPath();g.arc(128+Math.cos(t)*r,128+Math.sin(t)*r,3.5,0,7);g.fill()}});
 const discM=new THREE.MeshStandardMaterial({map:discT,metalness:.85,roughness:.35});
+const wallT=canvasTex(512,512,(g,w,h)=>{g.clearRect(0,0,w,h);g.translate(256,256);g.fillStyle='rgba(235,235,235,.95)';g.font='bold 34px Arial,sans-serif';g.textAlign='center';g.textBaseline='middle';
+  for(const [txt,a0] of[['SUPER RACING',-Math.PI/2],['R18  255/35',Math.PI/2]]){const n=txt.length,span=n*.085;for(let i=0;i<n;i++){const a=a0-span/2+i*.085;g.save();g.rotate(a+Math.PI/2);g.fillText(txt[i],0,-218);g.restore()}}
+  g.strokeStyle='rgba(200,200,200,.5)';g.lineWidth=2;g.beginPath();g.arc(0,0,190,0,7);g.stroke()},true);
+const wallG=new THREE.RingGeometry(.37,.49,64);
+const wallM=new THREE.MeshStandardMaterial({map:wallT,transparent:true,roughness:.8,depthWrite:false});
+const valveG=new THREE.CylinderGeometry(.008,.008,.04,6);valveG.rotateZ(Math.PI/2);
 const fenderG=new THREE.TorusGeometry(.54,.1,10,28,Math.PI);fenderG.rotateY(Math.PI/2);
 const rimG=new THREE.CylinderGeometry(.34,.34,.05,32);rimG.rotateZ(Math.PI/2);
 const hubG=new THREE.CylinderGeometry(.08,.08,.08,12);hubG.rotateZ(Math.PI/2);
@@ -464,7 +470,7 @@ function slashTex(col){return canvasTex(256,256,(g,w,h)=>{g.translate(w/2,h/2);g
 const sideG=new THREE.RingGeometry(.34,.5,40);
 const slashRed=new THREE.MeshStandardMaterial({map:slashTex('#e01010'),transparent:true,roughness:.5,side:THREE.DoubleSide});
 const slashWhite=new THREE.MeshStandardMaterial({map:slashTex('#f2f2f2'),transparent:true,roughness:.5,side:THREE.DoubleSide});
-const DEF={v2:1,slash:0,bumper:0,front:0,rear:0,paint:0xd40d12,rim:0xd0d4d8,spokes:5,wheel:.82,spoiler:1,stripe:0xffffff,glow:0,engine:0};
+const DEF={camber:0,v2:1,slash:0,bumper:0,front:0,rear:0,paint:0xd40d12,rim:0xd0d4d8,spokes:5,wheel:.82,spoiler:1,stripe:0xffffff,glow:0,engine:0};
 const rimMats={};const rimMat=c=>rimMats[c]||(rimMats[c]=new THREE.MeshStandardMaterial({color:c,metalness:1,roughness:.2}));
 const glowT=canvasTex(128,128,(g,w,h)=>{const gr=g.createRadialGradient(w/2,h/2,2,w/2,h/2,w/2);gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;g.fillRect(0,0,w,h)},false);
 const flameM=new THREE.MeshBasicMaterial({color:0xff8a1a,transparent:true,opacity:.9,blending:THREE.AdditiveBlending,depthWrite:false});
@@ -529,7 +535,8 @@ function makeCar(color,hero,o=DEF){
   g.userData.wheels=[];
   const ws=hero?o.wheel:.85, slashM=hero?slashRed:slashWhite, rimM=hero?rimMat(o.rim):chrome, nsp=hero?o.spokes:5;
   for(const x of[-1,1])for(const z of[-1.42,1.38]){
-    const w=new THREE.Group();w.position.set(x*(.98+(ws-1)*.25),.5*ws,z);w.scale.setScalar(ws);g.add(w);
+    const cg=new THREE.Group();cg.userData.noLift=1;cg.position.set(x*(.98+(ws-1)*.25+(hero?o.camber:0)*.25),.5*ws,z);cg.rotation.z=x*(hero?o.camber:0);g.add(cg);
+    const w=new THREE.Group();w.scale.setScalar(ws);cg.add(w);
     const inn=new THREE.Group();if(x<0)inn.rotation.y=Math.PI;w.add(inn);
     const t=new THREE.Mesh(tireG,rubber);t.castShadow=true;inn.add(t);
     const add2=(geo,mat,px,rx=0)=>{const m=new THREE.Mesh(geo,mat);m.position.x=px;m.rotation.x=rx;inn.add(m);return m};
@@ -537,6 +544,8 @@ function makeCar(color,hero,o=DEF){
     add2(barrelG,barrelM,0);add2(lipG,rimM,.17);
     const n=nsp,sc=n>6?.55:n==3?1.5:1;
     for(let k=0;k<n;k++){const sp=add2(spokeG,rimM,.1,k*Math.PI*2/n);sp.scale.set(1,1,sc)}
+    const wl=new THREE.Mesh(wallG,wallM);wl.position.x=.199;wl.rotation.y=Math.PI/2;inn.add(wl);
+    const va=add2(valveG,chrome,.18);va.position.y=.3;
     add2(capG,rimM,.15);const lg=add2(new THREE.CylinderGeometry(.04,.04,.01,16).rotateZ(Math.PI/2),logoM,.177);
     for(let k=0;k<5;k++){const a=k*Math.PI*2/5+.3;const nu=add2(nutG,chrome,.16);nu.position.y=Math.cos(a)*.11;nu.position.z=Math.sin(a)*.11}
     if(hero&&o.slash){const sd=new THREE.Mesh(sideG,slashM);sd.position.x=.2;sd.rotation.y=Math.PI/2;inn.add(sd)}
@@ -625,6 +634,7 @@ const TABS=[
  {k:'rim',n:'สีแม็ก',sw:1,o:[[0xd0d4d8,'เงิน'],[0xd4a017,'ทอง'],[0x1a1a1a,'ดำ'],[0xe01010,'แดง'],[0x18b4ff,'ฟ้า']]},
  {k:'spokes',n:'ลายแม็ก',o:[[5,'5 ก้าน'],[3,'3 ก้าน'],[10,'ก้านถี่']]},
  {k:'wheel',n:'ล้อ',o:[[.82,'เล็ก (แบบรถจริง)'],[.92,'กลาง'],[1,'ใหญ่'],[1.12,'ใหญ่มาก!']]},
+ {k:'camber',n:'ล้อแบะ',o:[[0,'ล้อตรง'],[.07,'แบะนิดๆ'],[.14,'แบะมาก'],[.22,'แบะสุดๆ!']]},
  {k:'slash',n:'ขีดที่ล้อ',o:[[0,'ไม่มีขีด'],[1,'มีขีดแดง']]},
  {k:'engine',n:'เครื่อง',o:[[0,'ธรรมดา'],[1,'เทอร์โบ'],[2,'ซูเปอร์ไนโตร 🔥']]},
  {k:'front',n:'กันชนหน้า',o:[[0,'ธรรมดา'],[1,'สปอร์ต'],[2,'ซิ่งสุดๆ']]},
