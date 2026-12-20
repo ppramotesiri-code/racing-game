@@ -634,47 +634,61 @@ const traffic=[];for(let z=-150;z>-LEN+80;z-=95+seedRnd()*60){traffic.push({m:ma
 traffic.forEach(t=>t.z0=t.z);
 const all=()=>NET.on?[...Object.values(NET.others),...traffic]:[...rivals,...traffic];
 const barEl=$('bar');dots=[me,...rivals].map(c=>{const i=document.createElement('i');i.style.background=c.col;barEl.appendChild(i);return i});
-// ---------- online multiplayer (PeerJS, room code) ----------
-const NET={on:false,host:false,peer:null,conns:[],id:null,others:{},code:'',lastSend:0};
-function loadPeer(){return new Promise((ok,no)=>{if(window.Peer)return ok();const s=document.createElement('script');s.src=window.PEER_SRC||'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>no(new Error('load'));document.head.appendChild(s)})}
+// ---------- online multiplayer (MQTT over WebSocket, room code) ----------
+const NET={on:false,host:false,client:null,id:'p'+Math.random().toString(36).slice(2,10),others:{},code:'',lastSend:0,topic:''};
+const BROKERS=window.MQTT_URLS||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt'];
+function loadLib(){return new Promise((ok,no)=>{if(window.mqtt)return ok();const s=document.createElement('script');s.src=window.MQTT_SRC||'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';s.onload=ok;s.onerror=()=>no(new Error('load'));document.head.appendChild(s)})}
 function netMsg(t){$('nmsg').textContent=t}
-function netOpts(){return window.PEER_OPTS||{}}
 function packMe(){return{id:NET.id,opts:{...opts}}}
-function addOther(id,o){if(id===NET.id)return;let p=NET.others[id];if(p){if(JSON.stringify(p.opts)!==JSON.stringify(o)){disposeGroup(p.m);p.m=makeCar(0,true,o);p.opts=o}return p}
-  p=NET.others[id]={id,opts:o,m:makeCar(0,true,o),x:0,z:0,h:0,v:0,tx:0,tz:0,col:'#'+new THREE.Color(o.paint).getHexString()};
+function addOther(id,o){if(id===NET.id)return;let p=NET.others[id];if(p){p.seen=performance.now();if(JSON.stringify(p.opts)!==JSON.stringify(o)){disposeGroup(p.m);p.m=makeCar(0,true,o);p.opts=o;p.col='#'+new THREE.Color(o.paint).getHexString();p.dot.style.background=p.col}return p}
+  p=NET.others[id]={id,opts:o,m:makeCar(0,true,o),x:0,z:0,h:0,v:0,tx:0,tz:0,seen:performance.now(),col:'#'+new THREE.Color(o.paint).getHexString()};
   const i=document.createElement('i');i.style.background=p.col;i.style.outline='2px solid #fff';barEl.appendChild(i);p.dot=i;netRoster();return p}
 function dropOther(id){const p=NET.others[id];if(!p)return;disposeGroup(p.m);p.dot.remove();delete NET.others[id];netRoster()}
 function netRoster(){const n=Object.keys(NET.others).length+1;$('nroster').textContent=NET.on?`ในห้องตอนนี้ ${n} คัน 🏎️`.concat(n>1?'':' (รอเพื่อน...)'):'';$('nstart').hidden=!(NET.host&&n>1);$('nwait').hidden=NET.host||!NET.on}
-function send(c,m){try{if(c.open)c.send(m)}catch(e){}}
-function bcast(m,except){for(const c of NET.conns)if(c.peer!==except)send(c,m)}
-function onData(c,m){
-  if(m.t=='hello'){addOther(m.id,m.opts);if(NET.host){bcast({t:'roster',list:[packMe(),...Object.values(NET.others).map(p=>({id:p.id,opts:p.opts}))]})}}
-  else if(m.t=='roster'){for(const p of m.list)addOther(p.id,p.opts)}
-  else if(m.t=='st'){const p=NET.others[m.id];if(p){p.tx=m.x;p.tz=m.z;p.h=m.h;p.v=m.v;p.fin=m.f}if(NET.host)bcast(m,c.peer)}
-  else if(m.t=='start'){startRace()}
-  else if(m.t=='bye'){dropOther(m.id);if(NET.host)bcast(m,c.peer)}
+function pub(m){if(NET.client&&NET.topic)NET.client.publish(NET.topic,JSON.stringify({...m,from:NET.id}),{qos:0})}
+function onMsg(m){
+  if(!m||m.from===NET.id)return;
+  if(m.t=='hello'){if(NET.host&&Object.keys(NET.others).length>=3&&!NET.others[m.from])return;addOther(m.from,m.opts);if(NET.host)pub({t:'roster',list:[packMe(),...Object.values(NET.others).map(p=>({id:p.id,opts:p.opts}))]})}
+  else if(m.t=='roster'){if(!NET.host&&m.list.some(p=>p.id===NET.id)){if(!NET.on){NET.on=true;netMsg('เข้าห้องแล้ว! 🎉')}for(const p of m.list)addOther(p.id,p.opts);netRoster()}}
+  else if(m.t=='st'){const p=NET.others[m.from];if(p){p.tx=m.x;p.tz=m.z;p.h=m.h;p.v=m.v;p.seen=performance.now()}}
+  else if(m.t=='start'){if(NET.on&&!NET.host&&state!='count'&&state!='race')startRace()}
+  else if(m.t=='bye'){dropOther(m.from)}
 }
-function wire(c){c.on('data',m=>onData(c,m));c.on('close',()=>{NET.conns=NET.conns.filter(x=>x!==c);if(NET.host){dropOther(c.peer);bcast({t:'bye',id:c.peer})}else{for(const id in NET.others)dropOther(id);NET.on=false;netMsg('หลุดจากห้องแล้ว ลองเข้าใหม่นะ');netRoster()}})}
+async function connectBroker(){
+  await loadLib();
+  for(const url of BROKERS){
+    const c=await new Promise(res=>{const cl=mqtt.connect(url,{connectTimeout:6000,reconnectPeriod:0,clean:true,clientId:'cr_'+NET.id});
+      const t=setTimeout(()=>{cl.end(true);res(null)},7000);cl.on('connect',()=>{clearTimeout(t);res(cl)});cl.on('error',()=>{clearTimeout(t);cl.end(true);res(null)})});
+    if(c){c.on('message',(tp,buf)=>{try{onMsg(JSON.parse(buf.toString()))}catch(e){}});c.on('close',()=>{if(NET.client===c&&NET.on){netMsg('เน็ตหลุด กำลังต่อใหม่...');}});
+      c.options.reconnectPeriod=2000;return c}
+  }
+  return null;
+}
+async function netOpen(code){
+  netMsg('กำลังต่อเน็ต...');
+  let c=null;try{c=await connectBroker()}catch(e){}
+  if(!c){netMsg('ต่อเน็ตไม่ได้ ลองเช็กว่าต่อ Wi-Fi อยู่ แล้วกดอีกครั้งนะ');return false}
+  NET.client=c;NET.code=code;NET.topic='augcar-race-2026/room/'+code;
+  await new Promise(r=>c.subscribe(NET.topic,{qos:0},r));return true;
+}
 async function netHost(){
-  netMsg('กำลังสร้างห้อง...');try{await loadPeer()}catch(e){return netMsg('ต่อเน็ตไม่ได้ ลองเปิดจากลิงก์ GitHub หรือไฟล์บนคอมนะ')}
   const code=window.PEER_CODE||String(1000+Math.floor(Math.random()*9000));
-  const peer=new Peer('carrace-room-'+code,netOpts());NET.peer=peer;
-  peer.on('open',id=>{NET.on=true;NET.host=true;NET.id=id;NET.code=code;$('ncode').textContent=code;netMsg('บอกรหัสนี้ให้เพื่อน แล้วรอเพื่อนเข้าห้อง');netRoster()});
-  peer.on('connection',c=>{if(NET.conns.length>=3){c.on('open',()=>c.close());return}NET.conns.push(c);wire(c);c.on('open',()=>send(c,{t:'roster',list:[packMe(),...Object.values(NET.others).map(p=>({id:p.id,opts:p.opts}))]}))});
-  peer.on('error',e=>{if(e.type=='unavailable-id'){peer.destroy();netHost()}else netMsg('เกิดปัญหา: '+e.type)});
+  if(!await netOpen(code))return;
+  NET.on=true;NET.host=true;$('ncode').textContent=code;netMsg('บอกรหัสนี้ให้เพื่อน แล้วรอเพื่อนเข้าห้อง');netRoster();
 }
 async function netJoin(){
   const code=$('ninput').value.trim();if(!/^\d{4}$/.test(code))return netMsg('ใส่รหัส 4 ตัวเลขนะ');
-  netMsg('กำลังเข้าห้อง '+code+'...');try{await loadPeer()}catch(e){return netMsg('ต่อเน็ตไม่ได้ ลองเปิดจากลิงก์ GitHub หรือไฟล์บนคอมนะ')}
-  const peer=new Peer(undefined,netOpts());NET.peer=peer;
-  peer.on('open',id=>{NET.id=id;const c=peer.connect('carrace-room-'+code,{reliable:false});NET.conns=[c];wire(c);
-    c.on('open',()=>{NET.on=true;NET.host=false;NET.code=code;$('ncode').textContent=code;netMsg('เข้าห้องแล้ว! 🎉');send(c,{t:'hello',...packMe()});netRoster()})});
-  peer.on('error',e=>netMsg(e.type=='peer-unavailable'?'ไม่เจอห้อง '+code+' ลองดูรหัสอีกที':'เกิดปัญหา: '+e.type));
+  if(!await netOpen(code))return;
+  $('ncode').textContent=code;netMsg('กำลังเข้าห้อง '+code+'...');
+  let tries=0;const hi=()=>{if(NET.on||!NET.client)return;if(tries++>=6){netMsg('ไม่เจอห้อง '+code+' ลองดูรหัสอีกที หรือให้เพื่อนสร้างห้องใหม่');return}pub({t:'hello',opts:{...opts}});setTimeout(hi,1000)};hi();
 }
-function netLeave(){if(NET.peer){bcast({t:'bye',id:NET.id});NET.peer.destroy()}for(const id in NET.others)dropOther(id);Object.assign(NET,{on:false,host:false,peer:null,conns:[],id:null,code:''});$('ncode').textContent='----';netRoster()}
+function netLeave(){if(NET.client){pub({t:'bye'});const c=NET.client;setTimeout(()=>c.end(true),200)}for(const id in NET.others)dropOther(id);Object.assign(NET,{on:false,host:false,client:null,code:'',topic:''});$('ncode').textContent='----';netRoster()}
+let lastOpts='';
 function netTick(now){
   if(!NET.on)return;
-  if(now-NET.lastSend>50){NET.lastSend=now;const m={t:'st',id:NET.id,x:+me.x.toFixed(2),z:+me.z.toFixed(2),h:+me.h.toFixed(3),v:+me.v.toFixed(1),f:me.z<=-LEN?1:0};if(NET.host)bcast(m);else send(NET.conns[0],m)}
+  if(now-NET.lastSend>100){NET.lastSend=now;pub({t:'st',x:+me.x.toFixed(2),z:+me.z.toFixed(2),h:+me.h.toFixed(3),v:+me.v.toFixed(1)})}
+  const os=JSON.stringify(opts);if(os!==lastOpts){lastOpts=os;if(!NET.host)pub({t:'hello',opts:{...opts}});else pub({t:'roster',list:[packMe(),...Object.values(NET.others).map(p=>({id:p.id,opts:p.opts}))]})}
+  for(const id in NET.others)if(now-NET.others[id].seen>8000)dropOther(id);
 }
 
 let state='menu',t0=0,keys={l:0,r:0},bump=0,place=1,finishOrder=[];
@@ -692,7 +706,7 @@ function startRace(){reset();me.m.position.y=0;$('menu').hidden=true;$('garage')
   all().forEach(o=>o.m.visible=true);rivals.forEach(r=>{r.m.visible=!NET.on;dots[rivals.indexOf(r)+1].style.display=NET.on?'none':''});
   const L4=[0,-4,4,2],ids=[NET.id,...Object.keys(NET.others)].sort();Object.values(NET.others).forEach(p=>{p.x=p.tx=L4[ids.indexOf(p.id)%4];p.z=p.tz=0;p.v=0;p.fin=0});if(NET.on)me.x=L4[ids.indexOf(NET.id)%4];
   audioInit();state='count';t0=performance.now()}
-$('go').addEventListener('click',()=>{if(NET.on&&!NET.host)return;if(NET.on)bcast({t:'start'});startRace()});
+$('go').addEventListener('click',()=>{if(NET.on&&!NET.host)return;if(NET.on){pub({t:'start'});setTimeout(()=>pub({t:'start'}),400);setTimeout(()=>pub({t:'start'}),1000)}startRace()});
 $('online').addEventListener('click',()=>{$('menu').hidden=true;$('net').hidden=false;netRoster()});
 $('nhost').addEventListener('click',()=>{netLeave();netHost()});
 $('njoin').addEventListener('click',()=>{netLeave();netJoin()});
